@@ -1,0 +1,110 @@
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
+import logging
+import os
+
+logging.basicConfig(level=logging.INFO)
+
+TOKEN = os.environ.get("TOKEN")
+
+modo = "normal"
+banca = 100
+losses = 0
+
+def calcular_risco(diferenca, streak):
+    if diferenca >= 30 and streak >= 4:
+        return "Baixo"
+    elif diferenca >= 20 and streak >= 3:
+        return "Médio"
+    else:
+        return "Alto"
+
+async def analisar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global modo, banca, losses
+
+    if not context.args:
+        await update.message.reply_text("Use: /analisar azul, vermelho, azul...")
+        return
+
+    entrada = " ".join(context.args).lower()
+    resultados = [r.strip() for r in entrada.split(",")]
+
+    if len(resultados) < 5:
+        await update.message.reply_text("Envie pelo menos 5 resultados.")
+        return
+
+    ultimos15 = resultados[-15:]
+    azul = ultimos15.count("azul")
+    vermelho = ultimos15.count("vermelho")
+
+    total = len(ultimos15)
+    perc_azul = round((azul/total)*100)
+    perc_vermelho = round((vermelho/total)*100)
+
+    diferenca = abs(perc_azul - perc_vermelho)
+
+    streak = 1
+    for i in range(len(ultimos15)-2, -1, -1):
+        if ultimos15[i] == ultimos15[-1]:
+            streak += 1
+        else:
+            break
+
+    risco = calcular_risco(diferenca, streak)
+
+    sugestao = "Sem entrada"
+    if modo == "normal":
+        if diferenca >= 20 or streak >= 3:
+            sugestao = "AZUL" if perc_azul > perc_vermelho else "VERMELHO"
+    else:
+        if diferenca >= 30 and streak >= 4 and losses < 3:
+            sugestao = "AZUL" if perc_azul > perc_vermelho else "VERMELHO"
+
+    stake = round(banca * 0.05, 2)
+
+    grafico = ""
+    for r in ultimos15[-5:]:
+        grafico += "🟦 " if r == "azul" else "🟥 "
+
+    resposta = f"""
+📊 Últimos 5:
+{grafico}
+
+📈 Azul: {perc_azul}%
+📉 Vermelho: {perc_vermelho}%
+
+🔥 Sequência atual: {streak}
+⚠️ Risco: {risco}
+
+🎯 Sugestão: {sugestao}
+💰 Stake: {stake}
+"""
+
+    if risco == "Alto":
+        resposta += "\n⚠️ RISCO ALTO - entrar apenas se aceitar volatilidade"
+
+    await update.message.reply_text(resposta)
+
+async def modo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global modo
+    if context.args and context.args[0] in ["normal", "conservador"]:
+        modo = context.args[0]
+        await update.message.reply_text(f"Modo alterado para {modo}")
+    else:
+        await update.message.reply_text("Use: /modo normal ou /modo conservador")
+
+async def banca_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global banca
+    if context.args:
+        banca = float(context.args[0])
+        await update.message.reply_text(f"Banca definida para {banca}")
+    else:
+        await update.message.reply_text("Use: /banca valor")
+
+app = ApplicationBuilder().token(TOKEN).build()
+
+app.add_handler(CommandHandler("analisar", analisar))
+app.add_handler(CommandHandler("modo", modo_cmd))
+app.add_handler(CommandHandler("banca", banca_cmd))
+
+app.run_polling()
